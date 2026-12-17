@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lantern Duel</title>
+<style>
+  * { box-sizing: border-box; margin: 0; font-family: Georgia, 'Times New Roman', serif; }
+  body { background: #101826; color: #f3e9d2; min-height: 100vh; }
+  #app { max-width: 1100px; margin: 0 auto; padding: 24px; }
+  h1 { font-size: 64px; letter-spacing: 4px; text-align: center; color: #ffd98a; text-shadow: 0 0 24px #b96a1b; }
+  .sub { text-align: center; font-size: 20px; margin: 12px 0 28px; color: #cdbfa3; }
+  .panel { background: #1a2740; border: 2px solid #b96a1b; border-radius: 16px; padding: 22px; }
+  button { background: #b96a1b; color: #fff7e6; border: 0; border-radius: 10px;
+           padding: 14px 34px; font-size: 22px; cursor: pointer; display: block; margin: 18px auto; }
+  button:hover { background: #d9822b; }
+  .rules { font-size: 18px; line-height: 1.55; }
+  .hud { display: flex; justify-content: space-between; font-size: 24px; margin-bottom: 14px; }
+  .life { color: #ffb3a0; } .score { color: #ffd98a; }
+  .rowlabel { font-size: 17px; letter-spacing: 2px; color: #9fb4d8; margin: 16px 0 8px; }
+  .hand { display: flex; gap: 14px; min-height: 168px; }
+  .card { width: 118px; height: 168px; border-radius: 12px; padding: 10px; position: relative;
+          border: 3px solid #0c1220; box-shadow: 0 6px 14px rgba(0,0,0,.45); }
+  .card .val { font-size: 44px; font-weight: bold; }
+  .card .suit { font-size: 19px; letter-spacing: 1px; }
+  .card .glyph { font-size: 52px; text-align: center; margin-top: 12px; }
+  .ember { background: linear-gradient(160deg, #ff9a5c, #c23b22); color: #fff3e0; }
+  .wave  { background: linear-gradient(160deg, #5cc8ff, #1d5fa8); color: #eaf7ff; }
+  .leaf  { background: linear-gradient(160deg, #9fe870, #2e7d32); color: #f2ffe8; }
+  .stone { background: linear-gradient(160deg, #d8c9a3, #7a6a4a); color: #fffaf0; }
+  .back { background: repeating-linear-gradient(45deg, #24365c 0 12px, #1a2740 12px 24px);
+          color: #ffd98a; display: flex; align-items: center; justify-content: center; font-size: 44px; }
+  .playable { cursor: pointer; transition: transform .12s; }
+  .playable:hover, .playable:focus { transform: translateY(-14px); outline: 3px solid #ffd98a; }
+  #table { display: flex; gap: 40px; justify-content: center; align-items: center; min-height: 190px;
+           background: radial-gradient(ellipse at center, #27406b, #16233c); border-radius: 16px; padding: 14px; }
+  #verdict { text-align: center; font-size: 24px; min-height: 34px; margin-top: 12px; color: #ffe9b8; }
+  .big { font-size: 58px; text-align: center; margin: 30px 0 10px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div id="app">
+  <section id="screen-title">
+    <h1>🏮 LANTERN DUEL</h1>
+    <p class="sub">Outshine the Keeper of the Night Market, one card at a time.</p>
+    <div class="panel rules">
+      <p>Each round you and the Keeper play one card. Higher value wins the trick;
+      the loser takes damage equal to the difference. Both start with <b>20 life</b>.</p>
+      <p style="margin-top:10px">Suits form a cycle — <b>🔥 Ember</b> beats <b>🍃 Leaf</b> beats
+      <b>🪨 Stone</b> beats <b>🌊 Wave</b> beats <b>🔥 Ember</b> — and the advantaged card
+      counts as <b>+2</b>. First to snuff the other's lantern wins. Click a card, or press 1–5.</p>
+    </div>
+    <button id="start">Light the lanterns</button>
+  </section>
+
+  <section id="screen-game" class="hidden">
+    <div class="hud">
+      <span>🧙 Keeper <span class="life" id="foe-life"></span></span>
+      <span class="score" id="round-label"></span>
+      <span>You <span class="life" id="my-life"></span> 🏮</span>
+    </div>
+    <div class="rowlabel">KEEPER'S HAND</div>
+    <div class="hand" id="foe-hand"></div>
+    <div class="rowlabel">THE TABLE</div>
+    <div id="table"><div id="table-foe"></div><div style="font-size:34px">⚔️</div><div id="table-me"></div></div>
+    <div id="verdict">Choose a card to play.</div>
+    <div class="rowlabel">YOUR HAND — CLICK OR PRESS 1–5</div>
+    <div class="hand" id="my-hand"></div>
+  </section>
+
+  <section id="screen-end" class="hidden">
+    <div class="big" id="end-title"></div>
+    <p class="sub" id="end-text"></p>
+    <div class="panel rules" id="end-stats" style="text-align:center"></div>
+    <button id="again">Play again</button>
+  </section>
+</div>
+
+<script>
+const SUITS = [
+  { name: 'Ember', glyph: '🔥', cls: 'ember', beats: 'Leaf' },
+  { name: 'Wave',  glyph: '🌊', cls: 'wave',  beats: 'Ember' },
+  { name: 'Leaf',  glyph: '🍃', cls: 'leaf',  beats: 'Stone' },
+  { name: 'Stone', glyph: '🪨', cls: 'stone', beats: 'Wave' },
+];
+let deck, myHand, foeHand, myLife, foeLife, round, tricksWon, busy;
+
+function buildDeck() {
+  const cards = [];
+  for (const suit of SUITS) for (let v = 1; v <= 9; v++) cards.push({ suit, value: v });
+  for (let i = cards.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [cards[i], cards[j]] = [cards[j], cards[i]];
+  }
+  return cards;
+}
+function draw(hand) { if (deck.length) hand.push(deck.pop()); }
+function effective(card, rival) { return card.value + (card.suit.beats === rival.suit.name ? 2 : 0); }
+
+function cardEl(card, playable, index) {
+  const el = document.createElement('div');
+  el.className = 'card ' + card.suit.cls + (playable ? ' playable' : '');
+  el.innerHTML = `<div class="val">${card.value}</div><div class="suit">${card.suit.name}</div>` +
+                 `<div class="glyph">${card.suit.glyph}</div>`;
+  if (playable) {
+    el.tabIndex = 0;
+    el.title = 'Press ' + (index + 1);
+    el.addEventListener('click', () => play(index));
+  }
+  return el;
+}
+function backEl() {
+  const el = document.createElement('div');
+  el.className = 'card back'; el.textContent = '🏮';
+  return el;
+}
+function render(tableMe, tableFoe, verdict) {
+  document.getElementById('my-life').textContent = '❤️ ' + myLife;
+  document.getElementById('foe-life').textContent = '❤️ ' + foeLife;
+  document.getElementById('round-label').textContent =
+    `Round ${round} · Tricks won ${tricksWon} · Deck ${deck.length}`;
+  const mh = document.getElementById('my-hand'); mh.innerHTML = '';
+  myHand.forEach((c, i) => mh.appendChild(cardEl(c, !busy, i)));
+  const fh = document.getElementById('foe-hand'); fh.innerHTML = '';
+  foeHand.forEach(() => fh.appendChild(backEl()));
+  const tm = document.getElementById('table-me'), tf = document.getElementById('table-foe');
+  tm.innerHTML = ''; tf.innerHTML = '';
+  if (tableMe) tm.appendChild(cardEl(tableMe, false, 0));
+  if (tableFoe) tf.appendChild(cardEl(tableFoe, false, 0));
+  if (verdict) document.getElementById('verdict').textContent = verdict;
+}
+function show(id) {
+  for (const s of ['screen-title', 'screen-game', 'screen-end'])
+    document.getElementById(s).classList.toggle('hidden', s !== id);
+}
+function startGame() {
+  deck = buildDeck(); myHand = []; foeHand = [];
+  myLife = 20; foeLife = 20; round = 1; tricksWon = 0; busy = false;
+  for (let i = 0; i < 5; i++) { draw(myHand); draw(foeHand); }
+  show('screen-game');
+  render(null, null, 'Choose a card to play. Suit advantage counts as +2.');
+}
+function keeperPick() {
+  // The Keeper plays its strongest card, saving a 9 when already ahead on life.
+  let best = 0;
+  for (let i = 1; i < foeHand.length; i++)
+    if (foeHand[i].value > foeHand[best].value) best = i;
+  if (foeHand[best].value === 9 && foeLife > myLife + 6 && foeHand.length > 1) {
+    let second = best === 0 ? 1 : 0;
+    for (let i = 0; i < foeHand.length; i++)
+      if (i !== best && foeHand[i].value > foeHand[second].value) second = i;
+    return second;
+  }
+  return best;
+}
+function endGame(won) {
+  show('screen-end');
+  document.getElementById('end-title').textContent = won ? '🏆 YOUR LANTERN BURNS BRIGHTEST' : '🌑 YOUR LANTERN GOES OUT';
+  document.getElementById('end-text').textContent = won
+    ? 'The Keeper bows and hands you the Night Market crown.'
+    : 'The Keeper relights the market without you. Shuffle up and try again.';
+  document.getElementById('end-stats').innerHTML =
+    `Final life — You ❤️ ${Math.max(myLife, 0)} · Keeper ❤️ ${Math.max(foeLife, 0)}<br>` +
+    `Rounds played ${round} · Tricks won ${tricksWon}`;
+}
+function play(index) {
+  if (busy || index >= myHand.length) return;
+  busy = true;
+  const mine = myHand.splice(index, 1)[0];
+  const theirs = foeHand.splice(keeperPick(), 1)[0];
+  const myScore = effective(mine, theirs), foeScore = effective(theirs, mine);
+  let verdict;
+  if (myScore > foeScore) {
+    foeLife -= myScore - foeScore; tricksWon++;
+    verdict = `Your ${mine.value} ${mine.suit.name} (${myScore}) beats ${theirs.value} ${theirs.suit.name} (${foeScore}) — Keeper takes ${myScore - foeScore} damage!`;
+  } else if (foeScore > myScore) {
+    myLife -= foeScore - myScore;
+    verdict = `Keeper's ${theirs.value} ${theirs.suit.name} (${foeScore}) beats your ${mine.value} ${mine.suit.name} (${myScore}) — you take ${foeScore - myScore} damage.`;
+  } else {
+    verdict = `Dead even at ${myScore} — both lanterns flicker, nobody burns.`;
+  }
+  draw(myHand); draw(foeHand);
+  render(mine, theirs, verdict);
+  setTimeout(() => {
+    busy = false; round++;
+    if (myLife <= 0 || foeLife <= 0 || (myHand.length === 0 && foeHand.length === 0)) {
+      endGame(foeLife <= 0 || (myLife > foeLife));
+    } else {
+      render(mine, theirs, verdict + ' Choose your next card.');
+    }
+  }, 900);
+}
+document.getElementById('start').addEventListener('click', startGame);
+document.getElementById('again').addEventListener('click', startGame);
+document.addEventListener('keydown', (e) => {
+  const n = Number(e.key);
+  if (n >= 1 && n <= 5) play(n - 1);
+});
+
+// Screenshot states: #play, #win and #loss preset a representative scene.
+const hash = location.hash;
+if (hash === '#play' || hash === '#win' || hash === '#loss') {
+  startGame();
+  myLife = hash === '#loss' ? 0 : 14;
+  foeLife = hash === '#win' ? 0 : 11;
+  round = 7; tricksWon = 4;
+  if (hash === '#play') {
+    render({ suit: SUITS[0], value: 8 }, { suit: SUITS[2], value: 7 },
+           'Your 8 Ember (10 with suit advantage) beats 7 Leaf — Keeper takes 3 damage!');
+  } else {
+    endGame(hash === '#win');
+  }
+}
+</script>
+</body>
+</html>
